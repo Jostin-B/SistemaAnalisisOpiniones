@@ -1,0 +1,45 @@
+# Visual Studio y .NET
+.vs/
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.rsuser
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+artifacts/
+*.nupkg
+*.snupkg
+*.publish.xml
+
+# Salidas reproducibles; conservar Extraction/Staging (código fuente).
+/SistemaAnalisisOpiniones.Load/Staging/
+/SistemaAnalisisOpiniones.Load/Reports/
+
+# Temporales, copias locales y registros
+*.tmp
+*.temp
+*.bak
+*.old
+*.orig
+*.log
+*.zip
+~$*
+.DS_Store
+Thumbs.db
+
+# Configuración privada y material de autenticación
+.env
+.env.*
+!.env.example
+secrets.json
+appsettings.Local.json
+appsettings.*.local.json
+*.pfx
+*.p12
+*.key
+*.pem
