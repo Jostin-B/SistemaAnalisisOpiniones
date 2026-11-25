@@ -10,15 +10,18 @@ using SistemaAnalisisOpiniones.Extraction.Services;
 using SistemaAnalisisOpiniones.Extraction.Staging;
 using SistemaAnalisisOpiniones.Load;
 using SistemaAnalisisOpiniones.Load.Configuration;
+using SistemaAnalisisOpiniones.Load.Dimensions;
 using SistemaAnalisisOpiniones.Load.Processors;
 using SistemaAnalisisOpiniones.Load.Services;
 using SistemaAnalisisOpiniones.Load.Validators;
 
 var runLegacyEtl = args.Contains("--run-legacy-etl", StringComparer.Ordinal);
+var loadDimensions = args.Contains("--load-dimensions", StringComparer.Ordinal);
 var configurationArgs = args.Where(arg => arg != "--verify-api-extraction"
     && arg != "--verify-database-extraction"
     && arg != "--verify-csv-extraction"
     && arg != "--verify-extraction-pipeline"
+    && arg != "--load-dimensions"
     && arg != "--run-legacy-etl").ToArray();
 var builder = Host.CreateApplicationBuilder(configurationArgs);
 
@@ -67,6 +70,19 @@ builder.Services.AddScoped<IEtlOrchestrator, EtlOrchestrator>();
 
 var connectionString = builder.Configuration.GetConnectionString("SistemaAnalisisOpiniones")
     ?? throw new InvalidOperationException("Falta la conexión configurada SistemaAnalisisOpiniones.");
+var warehouseConnectionString = builder.Configuration.GetConnectionString("DWAnalisisOpiniones")
+    ?? throw new InvalidOperationException("Falta la conexión configurada DWAnalisisOpiniones.");
+
+builder.Services.AddOptions<DimensionLoaderOptions>()
+    .Configure(options =>
+    {
+        options.SourceConnectionString = connectionString;
+        options.WarehouseConnectionString = warehouseConnectionString;
+    })
+    .Validate(options => !string.IsNullOrWhiteSpace(options.SourceConnectionString)
+        && !string.IsNullOrWhiteSpace(options.WarehouseConnectionString),
+        "Faltan conexiones para la carga dimensional.");
+builder.Services.AddScoped<IDimensionLoader, DimensionLoader>();
 
 builder.Services.AddOptions<DatabaseExtractionOptions>()
     .Configure(options => options.ConnectionString = connectionString)
@@ -90,6 +106,50 @@ builder.Services.AddHttpClient(ApiExtractor.ClientName, (services, client) =>
     client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
 });
 builder.Services.AddScoped<IExtractor<ComentarioExtractDto>, ApiExtractor>();
+if (loadDimensions)
+{
+    using var host = builder.Build();
+    await using var scope = host.Services.CreateAsyncScope();
+    using var cancellation = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        cancellation.Cancel();
+    };
+    Console.CancelKeyPress += cancelHandler;
+
+    try
+    {
+        var loader = scope.ServiceProvider.GetRequiredService<IDimensionLoader>();
+        var result = await loader.LoadAsync(cancellation.Token);
+        foreach (var dimension in result.Dimensions)
+        {
+            Console.WriteLine(
+                $"{dimension.Dimension}: insertados={dimension.Inserted}; actualizados={dimension.Updated}; " +
+                $"sin_cambios={dimension.Unchanged}; total_final={dimension.FinalTotal}");
+        }
+
+        Console.WriteLine($"CARGA_DIMENSIONAL_OK; duración={result.Duration.TotalMilliseconds:F2} ms.");
+        Environment.ExitCode = 0;
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+    {
+        Console.Error.WriteLine("Carga dimensional cancelada.");
+        Environment.ExitCode = 130;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Carga dimensional fallida: {ex.GetType().Name}.");
+        Environment.ExitCode = 1;
+    }
+    finally
+    {
+        Console.CancelKeyPress -= cancelHandler;
+    }
+
+    return;
+}
+
 if (args.Contains("--verify-database-extraction", StringComparer.Ordinal))
 {
     using var host = builder.Build();

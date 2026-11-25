@@ -1,8 +1,8 @@
 # Sistema de Análisis de Opiniones
 
-## Actividad actual
+## Estado del proyecto
 
-Creación de la Arquitectura y Desarrollo del Proceso de Extracción (**E de ETL**). Se extraen datos de tres fuentes y se conservan sus valores de origen en staging temporal.
+La arquitectura y el proceso de extracción (**E de ETL**) obtienen datos de tres fuentes y conservan sus valores de origen en staging temporal. La etapa actual agrega la carga idempotente de las cinco dimensiones del Data Warehouse.
 
 ## Tecnologías
 
@@ -14,7 +14,7 @@ Creación de la Arquitectura y Desarrollo del Proceso de Extracción (**E de ETL
 |---|---|
 | `SistemaAnalisisOpiniones.Data` | Modelo y acceso EF Core del sistema transaccional anterior. |
 | `SistemaAnalisisOpiniones.Extraction` | `IExtractor<T>`, `CsvExtractor`, `DatabaseExtractor`, `ApiExtractor`, `ValidatedCsvReader`, `CsvFileService`, `ExtractionOrchestrator` y `JsonStagingWriter`. |
-| `SistemaAnalisisOpiniones.Load` | Worker principal de extracción, configuración, DI y modos de verificación. Conserva el ETL anterior como modo heredado. |
+| `SistemaAnalisisOpiniones.Load` | Worker principal de extracción, cargador dimensional, configuración, DI y modos de verificación. Conserva el ETL anterior como modo heredado. |
 | `SistemaAnalisisOpiniones.Api` | API REST propia: `GET /api/comentarios`, con acceso ADO.NET. |
 
 Load referencia Data y Extraction. Extraction y Api no dependen de Data; el consumidor se comunica con la API mediante HTTP.
@@ -43,7 +43,7 @@ Staging es almacenamiento temporal reproducible, excluido de Git, y **no represe
 
 ## Alcance
 
-Esta actividad implementa exclusivamente **E — Extraction**. No realiza transformación analítica, `Puntaje_Normalizado`, `Es_Satisfecho`, generación de claves dimensionales, carga de dimensiones o hechos ni DataLoader del DW.
+El proyecto implementa extracción y carga de `DM_Producto`, `DM_Cliente`, `DM_Fecha`, `DM_Fuente` y `DM_Clasificacion`. No carga tablas de hechos ni implementa `FACT_Opiniones`, `FACT_Satisfaccion`, TVP o `SqlBulkCopy` para Facts.
 
 El ETL transaccional anterior permanece disponible únicamente mediante el argumento explícito `--run-legacy-etl`.
 
@@ -109,6 +109,18 @@ dotnet run -- --run-legacy-etl
 
 Este modo puede escribir en la base transaccional.
 
+### Carga de dimensiones
+
+Con los tres JSONL de staging disponibles, desde `SistemaAnalisisOpiniones.Load`:
+
+```bash
+dotnet run --no-build --no-launch-profile -- --load-dimensions
+```
+
+`DimensionLoader` obtiene Producto y Cliente de las tablas maestras transaccionales, obtiene Fecha y Clasificación de staging y aplica el mapeo aprobado de Fuente. La escritura usa ADO.NET y procedimientos almacenados en `DW_Analisis_Opiniones`.
+
+Producto y Cliente usan dimensión Tipo 1. Cada procedimiento informa `INSERTADO`, `ACTUALIZADO` o `SIN_CAMBIOS`; las demás dimensiones evitan duplicados por su clave de negocio.
+
 ## Atributos de calidad
 
 ### Rendimiento
@@ -127,4 +139,4 @@ DI, separación de responsabilidades, DTO específicos y servicios desacoplados.
 
 Configuración externa, ausencia de credenciales hardcodeadas en clases y User Secrets disponible. La API actual es de desarrollo local, sin autenticación.
 
-Las etapas de transformación y carga se desarrollarán en actividades posteriores.
+La carga de tablas de hechos se desarrollará en actividades posteriores.
