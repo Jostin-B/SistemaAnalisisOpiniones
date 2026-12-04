@@ -2,7 +2,7 @@
 
 ## Estado del proyecto
 
-La arquitectura y el proceso de extracción (**E de ETL**) obtienen datos de tres fuentes y conservan sus valores de origen en staging temporal. La etapa actual agrega la carga idempotente de las cinco dimensiones del Data Warehouse.
+La solución implementa extracción, carga dimensional y carga incremental de `FACT_Opiniones` y `FACT_Satisfaccion`. Los registros con claves dimensionales no resueltas se rechazan sin inventar relaciones y se resumen por motivo.
 
 ## Tecnologías
 
@@ -14,7 +14,7 @@ La arquitectura y el proceso de extracción (**E de ETL**) obtienen datos de tre
 |---|---|
 | `SistemaAnalisisOpiniones.Data` | Modelo y acceso EF Core del sistema transaccional anterior. |
 | `SistemaAnalisisOpiniones.Extraction` | `IExtractor<T>`, `CsvExtractor`, `DatabaseExtractor`, `ApiExtractor`, `ValidatedCsvReader`, `CsvFileService`, `ExtractionOrchestrator` y `JsonStagingWriter`. |
-| `SistemaAnalisisOpiniones.Load` | Worker principal de extracción, cargador dimensional, configuración, DI y modos de verificación. Conserva el ETL anterior como modo heredado. |
+| `SistemaAnalisisOpiniones.Load` | Worker principal de extracción, cargadores de dimensiones y Facts, configuración, DI y modos de verificación. Conserva el ETL anterior como modo heredado. |
 | `SistemaAnalisisOpiniones.Api` | API REST propia: `GET /api/comentarios`, con acceso ADO.NET. |
 
 Load referencia Data y Extraction. Extraction y Api no dependen de Data; el consumidor se comunica con la API mediante HTTP.
@@ -43,7 +43,7 @@ Staging es almacenamiento temporal reproducible, excluido de Git, y **no represe
 
 ## Alcance
 
-El proyecto implementa extracción y carga de `DM_Producto`, `DM_Cliente`, `DM_Fecha`, `DM_Fuente` y `DM_Clasificacion`. No carga tablas de hechos ni implementa `FACT_Opiniones`, `FACT_Satisfaccion`, TVP o `SqlBulkCopy` para Facts.
+El proyecto implementa extracción y carga de `DM_Producto`, `DM_Cliente`, `DM_Fecha`, `DM_Fuente` y `DM_Clasificacion`, además de las Facts `FACT_Opiniones` y `FACT_Satisfaccion`. Las cargas de Facts usan TVP, procedimientos almacenados incrementales y la clave lógica `ID_Fuente_dim + ID_Origen`.
 
 El ETL transaccional anterior permanece disponible únicamente mediante el argumento explícito `--run-legacy-etl`.
 
@@ -121,6 +121,18 @@ dotnet run --no-build --no-launch-profile -- --load-dimensions
 
 Producto y Cliente usan dimensión Tipo 1. Cada procedimiento informa `INSERTADO`, `ACTUALIZADO` o `SIN_CAMBIOS`; las demás dimensiones evitan duplicados por su clave de negocio.
 
+### Carga de Facts
+
+Después de desplegar los scripts `03`, `07` y `08` de `Sql/DW`, ejecutar desde `SistemaAnalisisOpiniones.Load`:
+
+```bash
+dotnet run --no-build --no-launch-profile -- --load-facts
+```
+
+`FACT_Opiniones` recibe encuestas, reseñas web y comentarios sociales. `FACT_Satisfaccion` recibe únicamente encuestas y reseñas con puntaje. Un puntaje de 4 o 5 se considera satisfecho. La clasificación social reutiliza `KeywordClassifier` en C#.
+
+La consola informa registros leídos, válidos, rechazados, insertados, actualizados, sin cambios y totales finales. Los rechazos se agrupan por motivo sin mostrar nombres, correos ni comentarios.
+
 ## Atributos de calidad
 
 ### Rendimiento
@@ -139,4 +151,4 @@ DI, separación de responsabilidades, DTO específicos y servicios desacoplados.
 
 Configuración externa, ausencia de credenciales hardcodeadas en clases y User Secrets disponible. La API actual es de desarrollo local, sin autenticación.
 
-La carga de tablas de hechos se desarrollará en actividades posteriores.
+Los scripts `04_Verificacion.sql` y `09_Prueba_Actualizacion_Facts.sql` permiten validar integridad, idempotencia y actualización controlada con rollback.

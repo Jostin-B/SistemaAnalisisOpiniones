@@ -11,17 +11,20 @@ using SistemaAnalisisOpiniones.Extraction.Staging;
 using SistemaAnalisisOpiniones.Load;
 using SistemaAnalisisOpiniones.Load.Configuration;
 using SistemaAnalisisOpiniones.Load.Dimensions;
+using SistemaAnalisisOpiniones.Load.Facts;
 using SistemaAnalisisOpiniones.Load.Processors;
 using SistemaAnalisisOpiniones.Load.Services;
 using SistemaAnalisisOpiniones.Load.Validators;
 
 var runLegacyEtl = args.Contains("--run-legacy-etl", StringComparer.Ordinal);
 var loadDimensions = args.Contains("--load-dimensions", StringComparer.Ordinal);
+var loadFacts = args.Contains("--load-facts", StringComparer.Ordinal);
 var configurationArgs = args.Where(arg => arg != "--verify-api-extraction"
     && arg != "--verify-database-extraction"
     && arg != "--verify-csv-extraction"
     && arg != "--verify-extraction-pipeline"
     && arg != "--load-dimensions"
+    && arg != "--load-facts"
     && arg != "--run-legacy-etl").ToArray();
 var builder = Host.CreateApplicationBuilder(configurationArgs);
 
@@ -83,6 +86,16 @@ builder.Services.AddOptions<DimensionLoaderOptions>()
         && !string.IsNullOrWhiteSpace(options.WarehouseConnectionString),
         "Faltan conexiones para la carga dimensional.");
 builder.Services.AddScoped<IDimensionLoader, DimensionLoader>();
+builder.Services.AddOptions<FactLoaderOptions>()
+    .Configure(options =>
+    {
+        options.SourceConnectionString = connectionString;
+        options.WarehouseConnectionString = warehouseConnectionString;
+    })
+    .Validate(options => !string.IsNullOrWhiteSpace(options.SourceConnectionString)
+        && !string.IsNullOrWhiteSpace(options.WarehouseConnectionString),
+        "Faltan conexiones para la carga de Facts.");
+builder.Services.AddScoped<IFactLoader, FactLoader>();
 
 builder.Services.AddOptions<DatabaseExtractionOptions>()
     .Configure(options => options.ConnectionString = connectionString)
@@ -106,6 +119,60 @@ builder.Services.AddHttpClient(ApiExtractor.ClientName, (services, client) =>
     client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
 });
 builder.Services.AddScoped<IExtractor<ComentarioExtractDto>, ApiExtractor>();
+if (loadFacts)
+{
+    using var host = builder.Build();
+    await using var scope = host.Services.CreateAsyncScope();
+    using var cancellation = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        cancellation.Cancel();
+    };
+    Console.CancelKeyPress += cancelHandler;
+
+    try
+    {
+        var loader = scope.ServiceProvider.GetRequiredService<IFactLoader>();
+        var result = await loader.LoadAsync(cancellation.Token);
+        foreach (var fact in new[] { result.Opinions, result.Satisfaction })
+        {
+            Console.WriteLine(
+                $"{fact.Fact}: leídos={fact.Read}; válidos={fact.Valid}; rechazados={fact.Rejected}; " +
+                $"cargados={fact.Loaded}; insertados={fact.Inserted}; actualizados={fact.Updated}; " +
+                $"sin_cambios={fact.Unchanged}; total_final={fact.FinalTotal}");
+        }
+
+        foreach (var group in result.Rejections
+                     .GroupBy(item => new { item.Fact, item.Reason })
+                     .OrderBy(group => group.Key.Fact)
+                     .ThenBy(group => group.Key.Reason))
+        {
+            Console.WriteLine(
+                $"RECHAZOS: fact={group.Key.Fact}; motivo={group.Key.Reason}; cantidad={group.Count()}");
+        }
+
+        Console.WriteLine($"CARGA_FACTS_OK; duración={result.Duration.TotalMilliseconds:F2} ms; código_salida=0.");
+        Environment.ExitCode = 0;
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+    {
+        Console.Error.WriteLine("Carga de Facts cancelada; código_salida=130.");
+        Environment.ExitCode = 130;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Carga de Facts fallida: {ex.GetType().Name}; código_salida=1.");
+        Environment.ExitCode = 1;
+    }
+    finally
+    {
+        Console.CancelKeyPress -= cancelHandler;
+    }
+
+    return;
+}
+
 if (loadDimensions)
 {
     using var host = builder.Build();
